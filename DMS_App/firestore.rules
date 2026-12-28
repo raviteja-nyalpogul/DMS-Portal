@@ -1,0 +1,44 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{d}/documents {
+    function staff() { return request.auth != null && exists(/databases/$(d)/documents/users/$(request.auth.uid)); }
+    function me() { return get(/databases/$(d)/documents/users/$(request.auth.uid)).data; }
+    function owner() { return staff() && me().role in ['owner','admin']; }
+    function perm(p) { return staff() && (owner() || (me().role == 'sales' && p in ['new','ord','cus','team','vis','gal']) || (me().role == 'staff' && p in me().get('perms', []))); }
+    match /users/{u} {
+      allow read: if request.auth != null;
+      allow create: if owner() || (request.auth.uid == u && request.resource.data.role in ['owner','admin'] && !exists(/databases/$(d)/documents/meta/adminSet));
+      allow update: if owner() || (request.auth.uid == u && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['email']));
+      allow delete: if owner();
+    }
+    match /meta/adminSet { allow read: if request.auth != null; allow create: if request.auth != null; }
+    match /meta/biz { allow read: if staff(); allow write: if perm('set'); }
+    match /meta/counter { allow read, write: if perm('new'); }
+    match /meta/rcounter { allow read, write: if perm('ret'); }
+    match /meta/pcounter { allow read, write: if perm('stk'); }
+    match /meta/pocounter { allow read, write: if perm('po'); }
+    match /meta/prcounter { allow read, write: if perm('pret'); }
+    match /products/{p} { allow read: if staff(); allow create, delete: if perm('prod'); allow update: if perm('prod') || (perm('costedit') && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['cost','costAt','costBy'])); }
+    match /pimgs/{p} { allow read: if staff(); allow write: if perm('prod'); }
+    match /trash/{p} { allow read: if perm('rep') || perm('delord') || perm('stk') || perm('ret') || perm('pret') || perm('prod'); allow create, delete: if perm('delord') || perm('stk') || perm('ret') || perm('pret') || perm('prod'); }
+    match /folders/{p} { allow read: if staff(); allow write: if owner(); }
+    match /orders/{o} { allow read: if staff(); allow create: if perm('new') || perm('ord') || perm('ret') || perm('cus'); allow update: if perm('new') || perm('ord') || perm('ret') || perm('cus') || (perm('pay') && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['paid','lastPayAt'])); allow delete: if perm('delord'); }
+    match /payments/{p} { allow read: if perm('pay'); allow create: if perm('pay') || perm('new'); allow update: if false; allow delete: if owner(); }
+    match /pproofs/{p} { allow read: if perm('pay'); allow create: if perm('pay'); allow update: if false; allow delete: if owner(); }
+    match /reminders/{p} { allow read, create: if perm('pay'); allow update, delete: if owner(); }
+    match /purchases/{p} { allow read: if staff(); allow write: if perm('stk') || perm('pret'); }
+    match /returns/{p} { allow read: if perm('rep') || perm('ret'); allow write: if perm('ret'); }
+    match /preturns/{p} { allow read: if perm('rep') || perm('pret'); allow write: if perm('pret'); }
+    match /pos/{p} { allow read: if perm('rep') || perm('po'); allow write: if perm('po'); }
+    match /pfiles/{p} { allow read, write: if perm('stk') || perm('po'); }
+    match /team/{p} { allow read: if staff(); allow write: if perm('teamedit'); }
+    match /visits/{p} { allow read, create, update: if staff(); allow delete: if perm('delvis'); }
+    match /customers/{p} {
+      allow read: if staff();
+      allow create: if (perm('cus') || perm('new')) && (!('deleted' in request.resource.data) || perm('delcus'));
+      allow update: if (perm('cus') || perm('new')) && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['deleted','delAt','delBy','restAt']) || perm('delcus'));
+      allow delete: if owner();
+    }
+    match /cphotos/{p} { allow read: if staff(); allow create, update: if perm('cus') || perm('new'); allow delete: if owner(); }
+  }
+}
